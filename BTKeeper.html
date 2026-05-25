@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="description" content="蓝牙音箱防休眠工具">
+  <title>BT Keeper - 蓝牙音箱防休眠</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔊</text></svg>">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: hsl(224, 30%, 5%);
+      --fg: hsl(210, 40%, 96%);
+      --card: hsl(224, 25%, 8%);
+      --border: hsl(224, 18%, 16%);
+      --muted: hsl(215, 20%, 55%);
+      --primary: hsl(168, 76%, 46%);
+      --primary-dim: hsl(168, 30%, 25%);
+      --secondary: hsl(224, 20%, 14%);
+      --danger: hsl(0, 70%, 55%);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      -webkit-font-smoothing: antialiased;
+      overscroll-behavior: none;
+    }
+
+    .container { width: 100%; max-width: 400px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    /* Header */
+    .header { text-align: center; margin-bottom: 20px; }
+    .header h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+    .header p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* Waveform */
+    .waveform-wrap { padding: 12px; }
+    canvas#waveform { width: 100%; height: 64px; display: block; border-radius: 8px; }
+
+    /* Play button */
+    .play-wrap { display: flex; justify-content: center; padding: 12px 0 16px; }
+    .play-btn {
+      position: relative;
+      width: 88px; height: 88px;
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.3s ease;
+      background: var(--secondary);
+      color: var(--fg);
+    }
+    .play-btn:hover { background: hsl(224, 20%, 18%); }
+    .play-btn.playing {
+      background: var(--primary);
+      color: var(--bg);
+      box-shadow: 0 0 40px hsla(168, 76%, 46%, 0.3);
+    }
+    .play-btn svg { width: 28px; height: 28px; }
+    .pulse-ring {
+      position: absolute;
+      width: 88px; height: 88px;
+      border-radius: 50%;
+      background: hsla(168, 76%, 46%, 0.2);
+      animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+      pointer-events: none;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(1); opacity: 0.4; }
+      100% { transform: scale(1.8); opacity: 0; }
+    }
+
+    /* Volume */
+    .vol-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .vol-header label { font-size: 13px; color: var(--muted); }
+    .vol-value { font-size: 13px; font-family: 'SF Mono', 'Cascadia Code', monospace; font-variant-numeric: tabular-nums; }
+    .vol-value.active { color: var(--primary); }
+    .vol-row { display: flex; align-items: center; gap: 10px; }
+    .vol-btn {
+      width: 34px; height: 34px;
+      border-radius: 8px;
+      border: none;
+      background: hsla(224, 20%, 14%, 0.6);
+      color: var(--muted);
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.2s;
+    }
+    .vol-btn:hover { background: var(--secondary); color: var(--fg); }
+    .vol-btn svg { width: 14px; height: 14px; }
+
+    /* Range slider */
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none;
+      background: transparent; cursor: pointer; width: 100%;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 5px; border-radius: 3px; background: var(--secondary);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--primary); margin-top: -7.5px;
+      box-shadow: 0 0 10px hsla(168, 76%, 46%, 0.5);
+      transition: box-shadow 0.2s;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      box-shadow: 0 0 18px hsla(168, 76%, 46%, 0.7);
+    }
+    input[type="range"]::-moz-range-track {
+      height: 5px; border-radius: 3px; background: var(--secondary);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--primary); border: none;
+      box-shadow: 0 0 10px hsla(168, 76%, 46%, 0.5);
+    }
+    .range-labels {
+      display: flex; justify-content: space-between;
+      font-size: 11px; color: hsla(215, 20%, 55%, 0.6); padding: 2px 4px 0;
+    }
+
+    /* Option groups */
+    .opt-label { font-size: 13px; color: var(--muted); margin-bottom: 8px; display: block; }
+    .opt-row { display: flex; gap: 8px; }
+    .opt-btn {
+      flex: 1; padding: 10px 8px; border-radius: 8px;
+      border: 1px solid var(--border); background: hsla(224, 20%, 14%, 0.5);
+      color: var(--muted); cursor: pointer; text-align: center;
+      transition: all 0.2s; font-family: inherit;
+    }
+    .opt-btn:hover { background: var(--secondary); color: var(--fg); }
+    .opt-btn.active {
+      background: hsla(168, 76%, 46%, 0.15);
+      border-color: hsla(168, 76%, 46%, 0.4);
+      color: var(--primary);
+    }
+    .opt-btn .title { font-size: 13px; font-weight: 500; }
+    .opt-btn .desc { font-size: 11px; opacity: 0.7; margin-top: 2px; }
+
+    /* Sub-settings */
+    .sub-settings { margin-top: 14px; }
+    .sub-row { margin-bottom: 10px; }
+    .sub-header { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .sub-header label { font-size: 13px; color: var(--muted); }
+    .sub-header span { font-size: 13px; font-family: 'SF Mono', 'Cascadia Code', monospace; }
+
+    /* Tips */
+    .tips { text-align: center; padding-bottom: 16px; }
+    .tips p { font-size: 11px; color: hsla(215, 20%, 55%, 0.6); margin: 2px 0; }
+
+    /* Status indicator */
+    .status {
+      display: flex; align-items: center; justify-content: center;
+      gap: 6px; margin-bottom: 4px;
+    }
+    .status-dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.3s;
+    }
+    .status-dot.on { background: var(--primary); box-shadow: 0 0 8px hsla(168, 76%, 46%, 0.6); }
+    .status-text { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>BT Keeper</h1>
+      <p>蓝牙音箱防休眠工具</p>
+    </div>
+
+    <div class="status">
+      <span class="status-dot" id="statusDot"></span>
+      <span class="status-text" id="statusText">已停止</span>
+    </div>
+
+    <div class="card waveform-wrap">
+      <canvas id="waveform" width="640" height="128"></canvas>
+    </div>
+
+    <div class="play-wrap">
+      <button class="play-btn" id="playBtn" aria-label="播放/停止">
+        <!-- Play icon -->
+        <svg id="iconPlay" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,3 20,12 6,21"/></svg>
+        <!-- Stop icon (hidden by default) -->
+        <svg id="iconStop" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+      </button>
+    </div>
+
+    <div class="card">
+      <div class="vol-header">
+        <label>音量</label>
+        <span class="vol-value" id="volDisplay">0.50%</span>
+      </div>
+      <div class="vol-row">
+        <button class="vol-btn" id="volDown" aria-label="降低音量">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <input type="range" id="volSlider" min="0" max="0.03" step="0.0005" value="0.005">
+        <button class="vol-btn" id="volUp" aria-label="增加音量">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
+      <div class="range-labels"><span>静音</span><span>3%</span></div>
+    </div>
+
+    <div class="card">
+      <label class="opt-label">声音类型</label>
+      <div class="opt-row" id="waveTypeGroup">
+        <button class="opt-btn active" data-value="sine">
+          <div class="title">正弦波</div><div class="desc">低频纯音</div>
+        </button>
+        <button class="opt-btn" data-value="pink">
+          <div class="title">粉红噪音</div><div class="desc">自然柔和</div>
+        </button>
+        <button class="opt-btn" data-value="brown">
+          <div class="title">棕色噪音</div><div class="desc">深沉低沉</div>
+        </button>
+      </div>
+
+      <div class="sub-settings" id="freqSetting">
+        <div class="sub-row">
+          <div class="sub-header">
+            <label>频率</label><span id="freqDisplay">80 Hz</span>
+          </div>
+          <input type="range" id="freqSlider" min="20" max="500" step="5" value="80">
+          <div class="range-labels"><span>20Hz</span><span>500Hz</span></div>
+        </div>
+      </div>
+
+      <label class="opt-label" style="margin-top:14px">播放模式</label>
+      <div class="opt-row" id="playModeGroup">
+        <button class="opt-btn active" data-value="continuous">
+          <div class="title">持续播放</div><div class="desc">不间断输出</div>
+        </button>
+        <button class="opt-btn" data-value="pulse">
+          <div class="title">间歇脉冲</div><div class="desc">定时短脉冲</div>
+        </button>
+      </div>
+
+      <div class="sub-settings" id="pulseSetting" style="display:none">
+        <div class="sub-row">
+          <div class="sub-header">
+            <label>脉冲间隔</label><span id="pulseIntervalDisplay">3s</span>
+          </div>
+          <input type="range" id="pulseIntervalSlider" min="1" max="10" step="0.5" value="3">
+        </div>
+        <div class="sub-row">
+          <div class="sub-header">
+            <label>脉冲时长</label><span id="pulseDurationDisplay">0.5s</span>
+          </div>
+          <input type="range" id="pulseDurationSlider" min="0.1" max="3" step="0.1" value="0.5">
+        </div>
+      </div>
+    </div>
+
+    <div class="tips">
+      <p>调整音量至音箱刚能发声、人耳几乎听不到即可</p>
+      <p>建议从最低音量开始，逐步调高直到音箱不再休眠</p>
+    </div>
+  </div>
+
+  <script>
+    // ===== State =====
+    let ctx = null;
+    let masterGain = null;
+    let analyser = null;
+    let sourceNode = null;
+    let isPlaying = false;
+    let pulseTimer = null;
+    let pulseOffTimer = null;
+    let animFrame = null;
+
+    let config = {
+      waveType: 'sine',
+      playMode: 'continuous',
+      volume: 0.005,
+      frequency: 80,
+      pulseInterval: 3,
+      pulseDuration: 0.5
+    };
+
+    // ===== DOM refs =====
+    const $ = (s) => document.querySelector(s);
+    const playBtn = $('#playBtn');
+    const iconPlay = $('#iconPlay');
+    const iconStop = $('#iconStop');
+    const statusDot = $('#statusDot');
+    const statusText = $('#statusText');
+    const volSlider = $('#volSlider');
+    const volDisplay = $('#volDisplay');
+    const volDown = $('#volDown');
+    const volUp = $('#volUp');
+    const waveTypeGroup = $('#waveTypeGroup');
+    const freqSetting = $('#freqSetting');
+    const freqSlider = $('#freqSlider');
+    const freqDisplay = $('#freqDisplay');
+    const playModeGroup = $('#playModeGroup');
+    const pulseSetting = $('#pulseSetting');
+    const pulseIntervalSlider = $('#pulseIntervalSlider');
+    const pulseIntervalDisplay = $('#pulseIntervalDisplay');
+    const pulseDurationSlider = $('#pulseDurationSlider');
+    const pulseDurationDisplay = $('#pulseDurationDisplay');
+    const canvas = $('#waveform');
+    const canvasCtx = canvas.getContext('2d');
+
+    // ===== Audio Engine =====
+    function ensureContext() {
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+    }
+
+    function createPinkNoiseBuffer(duration) {
+      const sr = ctx.sampleRate;
+      const len = sr * duration;
+      const buf = ctx.createBuffer(1, len, sr);
+      const d = buf.getChannelData(0);
+      let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
+      for (let i=0; i<len; i++) {
+        const w = Math.random()*2-1;
+        b0=0.99886*b0+w*0.0555179;
+        b1=0.99332*b1+w*0.0750759;
+        b2=0.96900*b2+w*0.1538520;
+        b3=0.86650*b3+w*0.3104856;
+        b4=0.55000*b4+w*0.5329522;
+        b5=-0.7616*b5-w*0.0168980;
+        d[i]=(b0+b1+b2+b3+b4+b5+b6+w*0.5362)*0.11;
+        b6=w*0.115926;
+      }
+      return buf;
+    }
+
+    function createBrownNoiseBuffer(duration) {
+      const sr = ctx.sampleRate;
+      const len = sr * duration;
+      const buf = ctx.createBuffer(1, len, sr);
+      const d = buf.getChannelData(0);
+      let last = 0;
+      for (let i=0; i<len; i++) {
+        const w = Math.random()*2-1;
+        d[i] = (last + 0.02*w) / 1.02;
+        last = d[i];
+        d[i] *= 3.5;
+      }
+      return buf;
+    }
+
+    function startSource() {
+      stopSource();
+      masterGain = ctx.createGain();
+      masterGain.gain.value = config.volume;
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+
+      if (config.waveType === 'sine') {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = config.frequency;
+        osc.connect(masterGain);
+        osc.start();
+        sourceNode = osc;
+      } else {
+        const dur = 4;
+        const buf = config.waveType === 'pink' ? createPinkNoiseBuffer(dur) : createBrownNoiseBuffer(dur);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(masterGain);
+        src.start();
+        sourceNode = src;
+      }
+      masterGain.connect(analyser);
+      analyser.connect(ctx.destination);
+    }
+
+    function stopSource() {
+      if (sourceNode) {
+        try { sourceNode.stop(); } catch(e) {}
+        try { sourceNode.disconnect(); } catch(e) {}
+        sourceNode = null;
+      }
+      if (masterGain) {
+        try { masterGain.disconnect(); } catch(e) {}
+        masterGain = null;
+      }
+      if (analyser) {
+        try { analyser.disconnect(); } catch(e) {}
+        analyser = null;
+      }
+    }
+
+    function startPulseCycle() {
+      stopPulseCycle();
+      startSource();
+      pulseTimer = setInterval(() => {
+        if (!isPlaying) return;
+        stopSource();
+        const offTime = (config.pulseInterval - config.pulseDuration) * 1000;
+        pulseOffTimer = setTimeout(() => {
+          if (isPlaying) startSource();
+        }, Math.max(100, offTime));
+      }, config.pulseInterval * 1000);
+    }
+
+    function stopPulseCycle() {
+      if (pulseTimer) { clearInterval(pulseTimer); pulseTimer = null; }
+      if (pulseOffTimer) { clearTimeout(pulseOffTimer); pulseOffTimer = null; }
+    }
+
+    function play() {
+      if (isPlaying) return;
+      ensureContext();
+      isPlaying = true;
+      if (config.playMode === 'continuous') {
+        startSource();
+      } else {
+        startPulseCycle();
+      }
+      updateUI();
+    }
+
+    function stop() {
+      if (!isPlaying) return;
+      isPlaying = false;
+      stopSource();
+      stopPulseCycle();
+      updateUI();
+    }
+
+    function toggle() {
+      isPlaying ? stop() : play();
+    }
+
+    // ===== UI Update =====
+    function updateUI() {
+      if (isPlaying) {
+        playBtn.classList.add('playing');
+        iconPlay.style.display = 'none';
+        iconStop.style.display = 'block';
+        statusDot.classList.add('on');
+        statusText.textContent = '播放中';
+        volDisplay.classList.add('active');
+      } else {
+        playBtn.classList.remove('playing');
+        iconPlay.style.display = 'block';
+        iconStop.style.display = 'none';
+        statusDot.classList.remove('on');
+        statusText.textContent = '已停止';
+        volDisplay.classList.remove('active');
+      }
+      // Remove pulse ring if not playing
+      const ring = playBtn.querySelector('.pulse-ring');
+      if (ring) ring.style.display = isPlaying ? 'block' : 'none';
+    }
+
+    function updateVolDisplay() {
+      volDisplay.textContent = (config.volume * 100).toFixed(2) + '%';
+      volSlider.value = config.volume;
+    }
+
+    // ===== Waveform Drawing =====
+    function drawWaveform() {
+      const w = canvas.width;
+      const h = canvas.height;
+      canvasCtx.clearRect(0, 0, w, h);
+
+      if (!analyser || !isPlaying) {
+        canvasCtx.strokeStyle = 'hsl(168, 20%, 30%)';
+        canvasCtx.lineWidth = 2;
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(0, h/2);
+        canvasCtx.lineTo(w, h/2);
+        canvasCtx.stroke();
+      } else {
+        const bufLen = analyser.frequencyBinCount;
+        const data = new Uint8Array(bufLen);
+        analyser.getByteTimeDomainData(data);
+        canvasCtx.shadowColor = 'hsla(168, 76%, 46%, 0.6)';
+        canvasCtx.shadowBlur = 12;
+        canvasCtx.strokeStyle = 'hsl(168, 76%, 46%)';
+        canvasCtx.lineWidth = 2;
+        canvasCtx.beginPath();
+        const sliceW = w / bufLen;
+        let x = 0;
+        for (let i = 0; i < bufLen; i++) {
+          const v = data[i] / 128.0;
+          const y = (v * h) / 2;
+          if (i === 0) canvasCtx.moveTo(x, y);
+          else canvasCtx.lineTo(x, y);
+          x += sliceW;
+        }
+        canvasCtx.lineTo(w, h/2);
+        canvasCtx.stroke();
+        canvasCtx.shadowBlur = 0;
+      }
+      animFrame = requestAnimationFrame(drawWaveform);
+    }
+
+    // ===== Event Handlers =====
+    playBtn.addEventListener('click', toggle);
+
+    volSlider.addEventListener('input', (e) => {
+      config.volume = parseFloat(e.target.value);
+      if (masterGain && isPlaying) {
+        masterGain.gain.setTargetAtTime(config.volume, ctx.currentTime, 0.01);
+      }
+      updateVolDisplay();
+    });
+
+    volDown.addEventListener('click', () => {
+      config.volume = Math.max(0, Math.round((config.volume - 0.001) * 10000) / 10000);
+      if (masterGain && isPlaying) {
+        masterGain.gain.setTargetAtTime(config.volume, ctx.currentTime, 0.01);
+      }
+      updateVolDisplay();
+    });
+
+    volUp.addEventListener('click', () => {
+      config.volume = Math.min(0.03, Math.round((config.volume + 0.001) * 10000) / 10000);
+      if (masterGain && isPlaying) {
+        masterGain.gain.setTargetAtTime(config.volume, ctx.currentTime, 0.01);
+      }
+      updateVolDisplay();
+    });
+
+    // Wave type selection
+    waveTypeGroup.querySelectorAll('.opt-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        waveTypeGroup.querySelectorAll('.opt-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        config.waveType = btn.dataset.value;
+        freqSetting.style.display = config.waveType === 'sine' ? 'block' : 'none';
+        if (isPlaying) { stop(); play(); }
+      });
+    });
+
+    freqSlider.addEventListener('input', (e) => {
+      config.frequency = parseFloat(e.target.value);
+      freqDisplay.textContent = config.frequency + ' Hz';
+      if (sourceNode && sourceNode.frequency) {
+        sourceNode.frequency.setTargetAtTime(config.frequency, ctx.currentTime, 0.01);
+      }
+    });
+
+    // Play mode selection
+    playModeGroup.querySelectorAll('.opt-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        playModeGroup.querySelectorAll('.opt-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        config.playMode = btn.dataset.value;
+        pulseSetting.style.display = config.playMode === 'pulse' ? 'block' : 'none';
+        if (isPlaying) { stop(); play(); }
+      });
+    });
+
+    pulseIntervalSlider.addEventListener('input', (e) => {
+      config.pulseInterval = parseFloat(e.target.value);
+      pulseIntervalDisplay.textContent = config.pulseInterval + 's';
+      if (isPlaying) { stop(); play(); }
+    });
+
+    pulseDurationSlider.addEventListener('input', (e) => {
+      config.pulseDuration = parseFloat(e.target.value);
+      pulseDurationDisplay.textContent = config.pulseDuration + 's';
+      if (isPlaying) { stop(); play(); }
+    });
+
+    // ===== Init =====
+    // Add pulse ring element
+    const ring = document.createElement('div');
+    ring.className = 'pulse-ring';
+    ring.style.display = 'none';
+    playBtn.appendChild(ring);
+
+    updateVolDisplay();
+    drawWaveform();
+  </script>
+</body>
+</html>
